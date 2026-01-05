@@ -1,0 +1,171 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OPERATOR
+  MANAGER
+  ADMIN
+}
+
+enum ConversationState {
+  QUEUED
+  ALLOCATED
+  RESOLVED
+}
+
+enum OperatorStatusType {
+  AVAILABLE
+  OFFLINE
+}
+
+enum GraceReason {
+  OFFLINE
+  MANUAL
+}
+
+model TenantConfig {
+  id                   Int      @id @default(autoincrement())
+  tenant_id            String   @unique
+  priority_alpha       Float    @default(0.5)
+  priority_beta        Float    @default(0.5)
+  grace_period_minutes Int      @default(10)
+  max_message_count    Int      @default(50)
+  max_delay_minutes    Int      @default(1440)
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+}
+
+model Inbox {
+  id           Int    @id @default(autoincrement())
+  tenant_id    String
+  phone_number String
+  display_name String
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@unique([tenant_id, phone_number])
+  @@index([tenant_id])
+
+  operators     OperatorInboxSubscription[]
+  conversations ConversationRef[]
+  labels        Label[]
+}
+
+model Operator {
+  id        Int      @id @default(autoincrement())
+  tenant_id String
+  role      Role     @default(OPERATOR)
+  created_at DateTime @default(now())
+
+  @@index([tenant_id])
+
+  inboxSubs            OperatorInboxSubscription[]
+  status               OperatorStatus?
+  assignedConversations ConversationRef[] @relation("AssignedOperator")
+  gracePeriods         GracePeriodAssignment[]
+  createdLabels        Label[]
+}
+
+model OperatorInboxSubscription {
+  id         Int      @id @default(autoincrement())
+  operator_id Int
+  inbox_id   Int
+  created_at DateTime @default(now())
+
+  operator Operator @relation(fields: [operator_id], references: [id], onDelete: Cascade)
+  inbox    Inbox    @relation(fields: [inbox_id], references: [id], onDelete: Cascade)
+
+  @@unique([operator_id, inbox_id])
+  @@index([operator_id])
+  @@index([inbox_id])
+}
+
+model ConversationRef {
+  id                       Int        @id @default(autoincrement())
+  tenant_id                String
+  inbox_id                 Int
+  external_conversation_id String
+  customer_phone_number    String
+  state                    ConversationState @default(QUEUED)
+  assigned_operator_id     Int?
+  last_message_at          DateTime
+  message_count            Int        @default(0)
+  priority_score           Float      @default(0)
+  created_at               DateTime   @default(now())
+  updated_at               DateTime   @updatedAt
+  resolved_at              DateTime?
+
+  @@index([state, inbox_id, last_message_at])
+  @@index([tenant_id])
+  @@index([assigned_operator_id])
+  @@index([customer_phone_number])
+  @@index([external_conversation_id])
+
+  inbox            Inbox                @relation(fields: [inbox_id], references: [id], onDelete: Cascade)
+  assignedOperator Operator?            @relation("AssignedOperator", fields: [assigned_operator_id], references: [id])
+  labels           ConversationLabel[]
+  gracePeriod      GracePeriodAssignment?
+}
+
+model Label {
+  id         Int      @id @default(autoincrement())
+  tenant_id  String
+  inbox_id   Int
+  name       String
+  color      String?
+  created_by Int
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([inbox_id, name])
+  @@index([inbox_id])
+  @@index([tenant_id])
+
+  inbox        Inbox                @relation(fields: [inbox_id], references: [id], onDelete: Cascade)
+  creator      Operator             @relation(fields: [created_by], references: [id])
+  conversations ConversationLabel[]
+}
+
+model ConversationLabel {
+  id              Int      @id @default(autoincrement())
+  conversation_id Int
+  label_id        Int
+  created_at      DateTime @default(now())
+
+  conversation ConversationRef @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  label        Label           @relation(fields: [label_id], references: [id], onDelete: Cascade)
+
+  @@unique([conversation_id, label_id])
+  @@index([conversation_id])
+  @@index([label_id])
+}
+
+model OperatorStatus {
+  id                  Int    @id @default(autoincrement())
+  operator_id         Int    @unique
+  status              OperatorStatusType
+  last_status_change_at DateTime @default(now())
+
+  operator Operator @relation(fields: [operator_id], references: [id], onDelete: Cascade)
+}
+
+model GracePeriodAssignment {
+  id             Int               @id @default(autoincrement())
+  conversation_id Int
+  operator_id     Int
+  expires_at      DateTime
+  reason          GraceReason
+  created_at      DateTime         @default(now())
+
+  conversation ConversationRef @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  operator     Operator         @relation(fields: [operator_id], references: [id], onDelete: Cascade)
+
+  @@index([expires_at])
+  @@index([operator_id])
+}
